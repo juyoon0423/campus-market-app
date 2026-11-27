@@ -1,5 +1,6 @@
 package com.compus.campusmarket.domain.product.service;
 
+import com.compus.campusmarket.domain.ai.service.AiService;
 import com.compus.campusmarket.domain.chat.entity.ChatMessage;
 import com.compus.campusmarket.domain.chat.entity.ChatRoom;
 import com.compus.campusmarket.domain.chat.repository.ChatMessageRepository;
@@ -18,11 +19,13 @@ import com.compus.campusmarket.domain.product.review.repository.ReviewRepository
 import com.compus.campusmarket.domain.user.entity.User;
 import com.compus.campusmarket.domain.user.repository.UserRepository;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -32,6 +35,8 @@ import java.util.stream.Collectors;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.BDDMockito.given;
 
 // 찜/채팅방/리뷰가 걸려 있는 상품을 삭제하면 FK 제약(DataIntegrityViolationException)으로
 // 실패하던 문제(ProductService.deleteProduct)를 재현하고, 연관 데이터 정리 후 정상 삭제되는지 검증한다.
@@ -53,8 +58,17 @@ class ProductServiceTest {
     @Autowired
     private UserRepository userRepository;
 
+    // 등록 시 Gemini 검수를 실제로 호출하지 않도록 막는다(외부 API와 네트워크 상태에 테스트가 흔들리지 않게).
+    @MockitoBean
+    private AiService aiService;
+
     private final List<Long> createdUserIds = new ArrayList<>();
     private final List<Long> createdProductIds = new ArrayList<>();
+
+    @BeforeEach
+    void setUp() {
+        given(aiService.isAppropriateProduct(anyString())).willReturn(true);
+    }
 
     @AfterEach
     void tearDown() {
