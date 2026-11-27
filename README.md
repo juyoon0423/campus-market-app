@@ -93,7 +93,7 @@ flowchart LR
 
 - 좋아요 INSERT의 **FK 검사가 부모인 상품 행에 공유 락(S)** 을 걸고, 이어지는 `like_count` UPDATE가 같은 행에 배타 락(X)을 요청합니다. 두 트랜잭션이 각자 S를 쥔 채 X를 기다려 데드락이 납니다.
   - `SHOW ENGINE INNODB STATUS`에 남은 데드락 약 516건이 모두 이 패턴이었습니다.
-  - `performance_schema.data_locks`에서 S 락이 FK 검사에서 생긴다는 것이 드러났고, 두 세션 재현은 5/5회 데드락, FK 검사만 끈 대조군은 3/3회 정상이었습니다.
+  - `performance_schema.data_locks`에서 보니 S 락은 FK 검사에서 걸린 것이었고, 두 세션 재현은 5/5회 데드락, FK 검사만 끈 대조군은 3/3회 정상이었습니다.
   - 락을 얻는 단계에서 막히기 때문에 `@Version` 비교까지 가지 못합니다. INSERT 뒤에 원자적 UPDATE(`like_count = like_count + 1`)를 써도 데드락은 그대로입니다.
 - 조회수는 엔티티를 수정하는 방식이라 좋아요가 쓰는 `Product.version`까지 올리고 있었습니다.
 
@@ -104,7 +104,7 @@ flowchart LR
 | 특징 | 호출 빈도 낮음, 실패하면 다시 누르라고 하기 어려움 | 호출 빈도 높음, FK 검사가 상품 행에 S 락을 검 |
 | 방법 | 비관적 락(`SELECT ... FOR UPDATE`)과 이미 판매완료면 거부하는 상태 가드 | 트랜잭션 첫 문장에서 상품 행을 `SELECT ... FOR UPDATE`로 잠가 락 순서를 "X 먼저"로 통일. 재시도 루프 삭제. 중복은 `(user_id, product_id)` 유니크 제약으로 막음 |
 
-- 좋아요는 처음에 "경합이 낮다"고 보고 낙관적 락과 재시도를 유지하려 했습니다. 데드락 원문을 다시 분석한 결과 같은 상품 좋아요 두 건만 겹쳐도 생기는 구조적인 문제로 드러나 비관적 락으로 바꿨습니다. 바뀐 과정은 [`docs/like-deadlock/`](docs/like-deadlock/README.md)에 있습니다.
+- 좋아요는 처음에 "경합이 낮다"고 보고 낙관적 락과 재시도를 유지하려 했습니다. 데드락 원문을 다시 보니 같은 상품에 좋아요 두 건만 겹쳐도 생기는 구조적인 문제여서 비관적 락으로 바꿨습니다. 바뀐 과정은 [`docs/like-deadlock/`](docs/like-deadlock/README.md)에 있습니다.
 - 조회수는 `version`을 올리지 않는 벌크 UPDATE로 분리했습니다. 벌크 UPDATE만 넣었을 때는 좋아요의 엔티티 UPDATE가 `view_count`를 옛 값으로 덮어써 조회수가 유실돼서(조회 100건 성공, `viewCount` 44~56), `viewCount`에 `updatable = false`를 추가했습니다.
 
 **결과**
