@@ -37,3 +37,5 @@ out/
 .vscode/
 
 src/main/resources/application.yml
+### 로컬 업로드 이미지 (application.yml.example 기본값 ./uploads/) ###
+uploads/
