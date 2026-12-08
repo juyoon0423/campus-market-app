@@ -7,13 +7,10 @@ import com.compus.campusmarket.domain.chat.entity.ChatMessage;
 import com.compus.campusmarket.domain.chat.entity.ChatRoom;
 import com.compus.campusmarket.domain.chat.repository.ChatMessageRepository;
 import com.compus.campusmarket.domain.chat.repository.ChatRoomRepository;
-import com.compus.campusmarket.domain.product.entity.Product;
-import com.compus.campusmarket.domain.product.repository.ProductRepository;
-import com.compus.campusmarket.domain.user.entity.User;
-import com.compus.campusmarket.domain.user.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.util.Collections;
@@ -28,22 +25,14 @@ public class ChatService {
 
     private final ChatRoomRepository chatRoomRepository;
     private final ChatMessageRepository chatMessageRepository;
-    private final ProductRepository productRepository;
-    private final UserRepository userRepository;
     private final ChatRoomCreationService chatRoomCreationService;
 
-    @Transactional
+    // NOT_SUPPORTED: 이 메서드는 트랜잭션을 열지 않는다. 상품, 구매자, 방 조회와 생성은 모두
+    // ChatRoomCreationService의 트랜잭션 안에서 하므로 요청 하나가 쓰는 커넥션은 한 번에 하나뿐이다.
+    // 예전에는 여기서 트랜잭션을 열고 상품과 구매자를 조회한 뒤 REQUIRES_NEW를 불러서, 바깥이 커넥션을 쥔 채
+    // 안쪽이 하나를 더 가져갔다.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public ChatRoomResponse createOrGetRoom(Long productId, Long buyerId) {
-        Product product = productRepository.findById(productId)
-                .orElseThrow(() -> new IllegalArgumentException("상품이 존재하지 않습니다."));
-
-        if (product.getSeller().getId().equals(buyerId)) {
-            throw new IllegalStateException("본인 상품에는 채팅을 시작할 수 없습니다.");
-        }
-
-        User buyer = userRepository.findById(buyerId)
-                .orElseThrow(() -> new IllegalArgumentException("구매자 정보가 올바르지 않습니다."));
-
         // 조회와 생성을 모두 ChatRoomCreationService의 REQUIRES_NEW 트랜잭션 안에서 한다.
         // 이 메서드(createOrGetRoom) 자신의 트랜잭션에서 미리 조회해버리면, 그 조회가 REPEATABLE READ
         // 스냅샷을 고정시켜서 — 아래 catch에서 재조회해도 같은(고정된) 트랜잭션 안이라 방금 다른
@@ -52,12 +41,12 @@ public class ChatService {
         // 그때마다 스냅샷도 새로 잡혀서 방금 커밋된 방을 확실히 보게 된다.
         ChatRoom room;
         try {
-            room = chatRoomCreationService.getOrCreateRoom(product, product.getSeller(), buyer);
+            room = chatRoomCreationService.getOrCreateRoom(productId, buyerId);
         } catch (DataIntegrityViolationException e) {
             // 조회~생성 사이(Check-Then-Act)에 동시 요청이 먼저 방을 만든 경우 —
             // unique 제약(product_id, buyer_id)에 걸려 여기로 온다. 새 트랜잭션으로 한 번 더
             // 시도하면(이번엔 생성이 아니라 조회로 끝남) 방금 커밋된 방을 그대로 돌려받는다.
-            room = chatRoomCreationService.getOrCreateRoom(product, product.getSeller(), buyer);
+            room = chatRoomCreationService.getOrCreateRoom(productId, buyerId);
         }
 
         String lastMessage = getLastMessage(room.getId());

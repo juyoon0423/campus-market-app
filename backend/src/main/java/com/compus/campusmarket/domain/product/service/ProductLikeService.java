@@ -14,7 +14,9 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.Optional;
 
 // 좋아요 토글의 실제 DB 작업. ProductService는 클래스 전체가 readOnly 트랜잭션이라, 쓰기 트랜잭션을
-// 새로 열기 위해 별도 빈(REQUIRES_NEW)으로 둔다(self-invocation으로는 프록시가 걸리지 않기 때문).
+// 따로 열기 위해 별도 빈으로 둔다(self-invocation으로는 프록시가 걸리지 않기 때문).
+// 호출부 ProductService.toggleLike는 트랜잭션 없이(NOT_SUPPORTED) 이 메서드를 부르므로, 요청 하나가
+// 쓰는 커넥션은 이 트랜잭션의 하나뿐이다.
 @Service
 @RequiredArgsConstructor
 public class ProductLikeService {

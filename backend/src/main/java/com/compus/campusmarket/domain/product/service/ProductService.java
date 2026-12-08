@@ -19,7 +19,9 @@ import com.compus.campusmarket.domain.user.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.data.domain.Pageable;
 import java.util.List;
 import java.util.stream.Collectors;
@@ -40,14 +42,21 @@ public class ProductService {
     private final AiService aiService; // ✅ 추가 (AI 서비스 주입)
     private final ProductCacheService productCacheService;
     private final ProductLikeService productLikeService;
+    private final TransactionTemplate transactionTemplate;
 
     // 목록 첫 페이지 캐시는 키워드·카테고리·상태 조합마다 따로 저장된다. 상품 하나가 바뀌면 어느 조합에
     // 들어 있는지 알 수 없으므로 캐시 전체를 비운다(allEntries).
+    //
+    // Gemini 검수는 트랜잭션 밖에서 먼저 한다. 예전에는 @Transactional 메서드 안에서 호출해서, 외부 API 응답을
+    // 기다리는 동안(실패 시 1초 쉬고 재시도하는 시간 포함) DB 커넥션을 쥐고 있었다. 등록 요청이 몰리면 이 대기가
+    // 커넥션 풀을 비워 다른 조회까지 막을 수 있다. 그래서 이 메서드는 트랜잭션 없이 실행하고(NOT_SUPPORTED,
+    // 클래스의 readOnly 트랜잭션을 덮어씀), 검수를 통과한 뒤 저장만 TransactionTemplate으로 짧게 묶는다.
+    // 캐시 비우기(@CacheEvict)는 메서드가 끝난 뒤, 즉 저장 트랜잭션이 커밋된 뒤에 일어난다.
     @CacheEvict(value = ProductCacheService.PRODUCTS_CACHE, allEntries = true)
-    @Transactional
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public Long createProduct(Long sellerId, ProductCreateRequest request, List<String> imageUrls) {
 
-        // 🚨 1. AI 부적절 매물 필터링 (저장 전에 검사)
+        // 1. AI 부적절 매물 필터링 (저장 전에, 트랜잭션 밖에서 검사)
         String contentToAnalyze = request.getTitle() + " " + request.getDescription();
         boolean isAppropriate = aiService.isAppropriateProduct(contentToAnalyze);
 
@@ -55,6 +64,10 @@ public class ProductService {
             throw new IllegalArgumentException("부적절한 내용(욕설, 불법 등)이 포함되어 상품을 등록할 수 없습니다.");
         }
 
+        return transactionTemplate.execute(status -> saveProduct(sellerId, request, imageUrls));
+    }
+
+    private Long saveProduct(Long sellerId, ProductCreateRequest request, List<String> imageUrls) {
         // 2. 판매자 정보 조회
         User seller = userRepository.findById(sellerId)
                 .orElseThrow(() -> new IllegalArgumentException("존재하지 않는 사용자입니다."));
@@ -236,6 +249,10 @@ public class ProductService {
     // 측정, 3회 중앙값: 데드락 1,971회, 재시도 소진 14건), 재시도는 원인이 아니라 증상을 덮고 있었다(docs/like-deadlock/).
     // 락을 먼저 잡으면 데드락·버전 충돌·유니크 위반이 이 경로에서 생기지 않으므로 재시도 루프를 없앴다.
     // 그래도 예상 밖의 락 실패(예: 락 대기 시간 초과)가 나면 GlobalExceptionHandler가 409로 응답한다.
+    // NOT_SUPPORTED: 클래스의 readOnly 트랜잭션이 여기에도 걸리면 바깥 트랜잭션이 커넥션 하나를 쥔 채
+    // applyToggle의 새 트랜잭션이 커넥션을 하나 더 가져가서, 요청 하나가 커넥션 두 개를 쓴다.
+    // 동시 요청이 풀 크기의 절반을 넘으면 모두가 두 번째 커넥션을 기다리며 멈출 수 있다.
+    @Transactional(propagation = Propagation.NOT_SUPPORTED)
     public String toggleLike(Long productId, Long userId) {
         return productLikeService.applyToggle(productId, userId);
     }
