@@ -9,9 +9,9 @@
 | --- | --- |
 | 기간 | 2026.04 ~ 2026.05 기능 개발, 이후 리팩토링과 보안 점검 |
 | 인원 | 1인 (백엔드, 프론트엔드 전체) |
-| 백엔드 | Java 21, Spring Boot 4, Spring Data JPA, QueryDSL, Spring Security, JWT, OAuth2(카카오), WebSocket(STOMP, SockJS), Redis, MySQL |
+| 백엔드 | Java 21, Spring Boot 4, Spring Data JPA, QueryDSL, Spring Security, JWT, WebSocket(STOMP, SockJS), Redis, MySQL |
 | 프론트엔드 | Next.js 16 (App Router), React 19, TypeScript, Tailwind CSS, Axios, STOMP.js, SockJS |
-| 외부 연동 | 카카오 로그인, 카카오맵, Google Gemini API, Gmail SMTP |
+| 외부 연동 | 카카오맵, Google Gemini API, Gmail SMTP |
 | 테스트 | JUnit 5 (17개 클래스, 50개 케이스. 그중 진단과 측정용 2개 클래스는 평소 건너뜀), Vitest, k6 |
 | 실행 환경 | 배포 환경 없음, 로컬 실행 기준 |
 
@@ -35,7 +35,6 @@
 | 기능 | 설명 |
 | --- | --- |
 | **대학 이메일 인증** | 학교 도메인 이메일로 인증 코드를 보내고 5분이 지나면 만료. 재학생만 가입 |
-| **카카오 로그인** | 백엔드가 카카오와 직접 통신해 JWT를 발급하므로 프론트엔드에 카카오 토큰이 노출되지 않음 |
 | **상품 등록, 수정, 검색** | 이미지 여러 장 업로드, 키워드와 카테고리, 판매 상태 필터, 페이지네이션 |
 | **거래 희망 장소** | 판매자가 카카오맵에서 장소를 찍으면 주소가 자동 입력되고, 구매자는 상세 페이지 지도에서 확인 |
 | **실시간 1:1 채팅** | WebSocket(STOMP), 연결할 때 JWT로 사용자 인증 |
@@ -55,7 +54,7 @@ flowchart LR
     DB[("MySQL")]
     R[("Redis<br/>홈 목록 캐시")]
     FS[("로컬 디스크<br/>업로드 이미지")]
-    K["카카오<br/>로그인, 지도"]
+    K["카카오맵"]
     G["Gemini API"]
     M["Gmail SMTP"]
 
@@ -65,13 +64,12 @@ flowchart LR
     API -- JPA --> DB
     API -- "캐시 조회" --> R
     API -- "파일 저장" --> FS
-    API -- OAuth2 --> K
     API -- REST --> G
     API -- SMTP --> M
 ```
 
 - **인증**: HTTP 요청은 `JwtAuthenticationFilter`, WebSocket은 `StompAuthChannelInterceptor`가 CONNECT 때 JWT를 검증합니다.
-- **외부 API는 서버에서 호출**: Gemini, Gmail, 카카오 OAuth는 백엔드가 호출해서 키가 브라우저로 나가지 않습니다. 브라우저에서 직접 불러오는 건 카카오맵 JS SDK뿐입니다.
+- **외부 API는 서버에서 호출**: Gemini와 Gmail은 백엔드가 호출해서 키가 브라우저로 나가지 않습니다. 브라우저에서 직접 불러오는 건 카카오맵 JS SDK뿐입니다.
 - **Redis**: 홈 목록(검색 첫 페이지) 캐시에만 씁니다. TTL은 10분입니다.
 - **예외 응답**: `GlobalExceptionHandler`가 락 충돌은 409, 입력값 검증 실패는 400으로 돌려줍니다.
 
@@ -291,8 +289,6 @@ CREATE DATABASE campus_market;
 DB_USERNAME=your-db-user
 DB_PASSWORD=your-db-password
 JWT_SECRET=32바이트-이상의-임의-문자열
-KAKAO_CLIENT_ID=your-kakao-rest-api-key
-KAKAO_CLIENT_SECRET=your-kakao-client-secret
 GMAIL_USERNAME=your-gmail-address
 GOOGLE_APP_PASSWORD=your-gmail-app-password
 GEMINI_API_KEY=your-gemini-api-key
@@ -340,7 +336,7 @@ campus-market-app/
 │       │   ├── ai/              Gemini 연동
 │       │   └── dummy/           로컬 테스트용 더미 데이터 생성
 │       └── global/
-│           ├── config/          Security, JWT, WebSocket, Redis, OAuth2
+│           ├── config/          Security, JWT, WebSocket, Redis
 │           ├── exception/       전역 예외 처리
 │           └── util/            JWT 발급, 파일 업로드
 ├── frontend/                    Next.js 앱
@@ -357,13 +353,11 @@ campus-market-app/
 - **실행 환경 분리**: 설정이 로컬 개발 기준이라, 배포하려면 `local`/`prod` 프로필부터 나눠야 합니다.
 - **목록의 좋아요, 조회수 지연**: 홈 목록은 Redis에 10분간 캐시합니다. 상품 등록, 수정, 삭제, 상태 변경 때는 커밋 직후 캐시를 비우지만 좋아요와 조회수가 바뀔 때는 비우지 않아서 목록 숫자가 최대 10분 늦게 반영됩니다. 상세 화면은 실시간입니다.
 - **좋아요 한 줄 대기**: 좋아요는 상품 행을 비관적 락으로 잠그고 처리해서 같은 상품의 좋아요가 순서대로 처리됩니다. 인기 상품에서 이 대기가 병목으로 측정되면 `like_count` 비정규화를 없애고 `product_like` 행 수로 세는 방식을 검토합니다.
-- **단일 서버 전제**: 서버를 여러 대로 늘리면 아래 네 곳이 깨집니다. 지금은 배포 환경이 없어 단일 서버를 유지하고, 늘릴 때 같이 바꿀 목록으로 남깁니다.
+- **단일 서버 전제**: 서버를 여러 대로 늘리면 아래 세 곳이 깨집니다. 지금은 배포 환경이 없어 단일 서버를 유지하고, 늘릴 때 같이 바꿀 목록으로 남깁니다.
   - 이메일 인증 코드를 서버 메모리에 저장(`EmailService`): 발송과 검증이 다른 서버로 가면 가입 실패
   - 이미지를 로컬 디스크에 저장(`FileUploadUtil`): 다른 서버에서는 이미지 404
-  - OAuth2 로그인 인가 요청을 기본 설정(HttpSession)에 보관: 시작과 콜백이 다른 서버로 가면 로그인 실패
   - 채팅 브로커가 서버 메모리의 SimpleBroker(`WebSocketConfig`): 다른 서버에 붙은 상대에게 실시간 메시지가 가지 않음(메시지는 DB에 저장돼서 방에 다시 들어오면 보임)
-- **Gemini 모델 URL**: 설정된 모델 URL이 지금 404를 반환해서 AI 판매글 작성과 부적절 게시글 필터링이 동작하지 않을 수 있습니다.
-- **테스트 공백**: 카카오 로그인 전체 흐름, Gemini 연동이 실패할 때의 동작은 아직 테스트가 없습니다.
+- **테스트 공백**: Gemini 연동이 실패할 때의 동작은 아직 테스트가 없습니다.
 
 <br>
 

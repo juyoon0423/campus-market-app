@@ -46,12 +46,6 @@ export default function LoginPage() {
     }
   };
 
-  // 🗺️ 카카오 OAuth2 로그인
-  const handleKakaoLogin = () => {
-    const kakaoAuthUrl = `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:8080'}/oauth2/authorization/kakao`;
-    window.location.href = kakaoAuthUrl;
-  };
-
   return (
     <AuthLayout title="로그인" description="캠퍼스 마켓 계정으로 로그인하세요.">
       <form onSubmit={handleSubmit} className="mt-6 space-y-4">
@@ -97,16 +91,6 @@ export default function LoginPage() {
           {isSubmitting ? "로그인 중..." : "로그인"}
         </Button>
       </form>
-
-      {/* 🗺️ 카카오 로그인 버튼 */}
-      <div className="mt-3">
-        <button
-          onClick={handleKakaoLogin}
-          className="w-full rounded-button bg-[#FEE500] px-4 py-3.5 text-base font-bold text-black transition hover:bg-[#E5D400] active:bg-[#D4BC00]"
-        >
-          카카오로 시작하기
-        </button>
-      </div>
 
       <p className="mt-6 text-center text-sm text-text-muted">
         계정이 없으신가요?{" "}
